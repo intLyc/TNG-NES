@@ -1,24 +1,28 @@
 classdef TNG_xNES < Algorithm
-% <Many-task> <Single-objective> <None/Constrained>
+% <Many-task> <Single-objective> <None/Constrained> <Year: 2025>
 
 %------------------------------- Reference --------------------------------
 % @Article{Li2024TNG-NES,
-%   title    = {Transfer Task-averaged Natural Gradient for Efficient Many-task Optimization},
-%   author   = {Li, Yanchi and Gong, Wenyin and Gu, Qiong},
-%   journal  = {IEEE Transactions on Evolutionary Computation},
-%   year     = {2024},
+%   title      = {Transfer Task-averaged Natural Gradient for Efficient Many-task Optimization},
+%   author     = {Li, Yanchi and Gong, Wenyin and Gu, Qiong},
+%   journal    = {IEEE Transactions on Evolutionary Computation},
+%   year       = {2025},
+%   number     = {5},
+%   pages      = {1952-1965},
+%   volume     = {29},
+%   doi        = {10.1109/TEVC.2024.3459862},
 % }
 %--------------------------------------------------------------------------
 
 %------------------------------- Copyright --------------------------------
 % Copyright (c) Yanchi Li. You are free to use the MToP for research
 % purposes. All publications which use this platform should acknowledge
-% the use of "MToP" or "MTO-Platform" and cite as "Y. Li, W. Gong, F. Ming,
-% T. Zhang, S. Li, and Q. Gu, MToP: A MATLAB Optimization Platform for
-% Evolutionary Multitasking, 2023, arXiv:2312.08134"
+% the use of MToP and cite as "Y. Li, W. Gong, T. Zhang, F. Ming,
+% S. Li, Q. Gu, and Y.-S. Ong, MToP: A MATLAB Benchmarking Platform for
+% Evolutionary Multitasking, ACM Trans. Evol. Learn. Optim., 2026"
 %--------------------------------------------------------------------------
 
-properties (SetAccess = private)
+properties (SetAccess = public)
     sigma0 = 0.3
     rho0 = 0.05
     tr0 = 0.5
@@ -62,9 +66,10 @@ methods
             etas0(t) = (9 + 3 * log(Prob.D(t))) / (5 * Prob.D(t) * sqrt(Prob.D(t)));
             etas(t) = etas0(t);
             etaB(t) = etas(t);
-            x(:, t) = mean(unifrnd(zeros(maxD, N), ones(maxD, N)), 2);
-            s(t) = Algo.sigma0;
-            vvs(t) = Algo.sigma0;
+            x(:, t) = [initESMean(Prob, t)'; rand(maxD - Prob.D(t), 1)];
+            Algo.Mean{t} = x(:, t)';
+            s(t) = Algo.sigma0 * initESSigmaScale(Prob, t);
+            vvs(t) = s(t);
             B(:, :, t) = eye(maxD);
             for i = 1:N
                 sample{t}(i) = Individual();
@@ -86,7 +91,8 @@ methods
                 end
 
                 % fitness reshaping
-                [sample{t}, rank] = Algo.EvaluationAndSort(sample{t}, Prob, t);
+                sample{t} = Algo.Evaluation(sample{t}, Prob, t);
+                rank = RankWithBoundaryHandling(sample{t}, Prob);
                 weights(rank) = shape;
 
                 if mod(Algo.Gen, Algo.adjGap) == 0
@@ -148,24 +154,12 @@ methods
                 dB = triu(dB) + triu(dB, 1)'; % enforce symmetry
 
                 x(:, t) = x(:, t) + dx;
+                Algo.Mean{t} = x(:, t)';
                 vvs(t) = s(t) * exp(1.5 * ds);
                 s(t) = s(t) * exp(ds);
                 B(:, :, t) = B(:, :, t) * expm(dB);
             end
         end
-    end
-
-    function [sample, rank] = EvaluationAndSort(Algo, sample, Prob, t)
-        % boundary constraint
-        boundCVs = zeros(length(sample), 1);
-        for i = 1:length(sample)
-            tempDec = max(0, min(1, sample(i).Dec));
-            boundCVs(i) = sum((sample(i).Dec - tempDec).^2);
-        end
-        sample = Algo.Evaluation(sample, Prob, t);
-        boundCVs(boundCVs > 0) = boundCVs(boundCVs > 0) + max(sample.CVs);
-        % get rank based on constraint and objective
-        [~, rank] = sortrows([sample.CVs + boundCVs, sample.Objs], [1, 2]);
     end
 end
 end

@@ -1,24 +1,28 @@
 classdef TNG_SNES_EP < Algorithm
-% <Many-task> <Single-objective> <None/Constrained>
+% <Many-task> <Single-objective> <None/Constrained> <Year: 2025>
 
 %------------------------------- Reference --------------------------------
 % @Article{Li2024TNG-NES,
-%   title    = {Transfer Task-averaged Natural Gradient for Efficient Many-task Optimization},
-%   author   = {Li, Yanchi and Gong, Wenyin and Gu, Qiong},
-%   journal  = {IEEE Transactions on Evolutionary Computation},
-%   year     = {2024},
+%   title      = {Transfer Task-averaged Natural Gradient for Efficient Many-task Optimization},
+%   author     = {Li, Yanchi and Gong, Wenyin and Gu, Qiong},
+%   journal    = {IEEE Transactions on Evolutionary Computation},
+%   year       = {2025},
+%   number     = {5},
+%   pages      = {1952-1965},
+%   volume     = {29},
+%   doi        = {10.1109/TEVC.2024.3459862},
 % }
 %--------------------------------------------------------------------------
 
 %------------------------------- Copyright --------------------------------
 % Copyright (c) Yanchi Li. You are free to use the MToP for research
 % purposes. All publications which use this platform should acknowledge
-% the use of "MToP" or "MTO-Platform" and cite as "Y. Li, W. Gong, F. Ming,
-% T. Zhang, S. Li, and Q. Gu, MToP: A MATLAB Optimization Platform for
-% Evolutionary Multitasking, 2023, arXiv:2312.08134"
+% the use of MToP and cite as "Y. Li, W. Gong, T. Zhang, F. Ming,
+% S. Li, Q. Gu, and Y.-S. Ong, MToP: A MATLAB Benchmarking Platform for
+% Evolutionary Multitasking, ACM Trans. Evol. Learn. Optim., 2026"
 %--------------------------------------------------------------------------
 
-properties (SetAccess = private)
+properties (SetAccess = public)
     sigma0 = 0.3
     rho0 = 0.1
     alpha0 = 0.7
@@ -57,7 +61,8 @@ methods
         for t = 1:Prob.T
             etax(t) = 1;
             etaS(t) = (3 + log(maxD)) / (5 * sqrt(maxD)); % Learning rate
-            x(:, t) = mean(unifrnd(zeros(maxD, N), ones(maxD, N)), 2);
+            x(:, t) = [initESMean(Prob, t)'; rand(maxD - Prob.D(t), 1)];
+            Algo.Mean{t} = x(:, t)';
 
             % Step size control parameters
             cs{t} = (mueff + 2) / (maxD + mueff + 3);
@@ -70,7 +75,7 @@ methods
             ps{t} = zeros(maxD, 1);
             pc{t} = zeros(maxD, 1);
             C{t} = ones(maxD, 1);
-            sigma{t} = Algo.sigma0;
+            sigma{t} = Algo.sigma0 * initESSigmaScale(Prob, t);
             S(:, t) = sigma{t} * sqrt(C{t}); % Sigma vector
             chiN{t} = sqrt(maxD) * (1 - 1 / (4 * maxD) + 1 / (21 * maxD^2));
             hth{t} = (1.4 + 2 / (maxD + 1)) * chiN{t};
@@ -81,6 +86,7 @@ methods
         end
         vx = x; % virtual x for adaptive transfer control
         vS = S; % virtual S for adaptive transfer control
+        vC = C; % Allow a virtual comparison in the first generation.
         rho = Algo.rho0 * ones(1, Prob.T); % utilization factor
         alpha = Algo.alpha0 * ones(1, Prob.T); % transfer rate
 
@@ -95,7 +101,8 @@ methods
                 end
 
                 % fitness reshaping
-                [sample{t}, rank] = Algo.EvaluationAndSort(sample{t}, Prob, t);
+                sample{t} = Algo.Evaluation(sample{t}, Prob, t);
+                rank = RankWithBoundaryHandling(sample{t}, Prob);
                 weights(rank) = shape;
 
                 % adaptive transfer control
@@ -130,6 +137,7 @@ methods
             for t = 1:Prob.T
                 tGx = Gx(:, t);
                 tGS = GS(:, t);
+                oldDec = x(:, t); % Both updates start at the current task mean.
 
                 % compute virtual parameter for adaptive transfer control
                 if mod(Algo.Gen + 1, Algo.adjGap) == 0
@@ -144,7 +152,7 @@ methods
                     vpc{t} = (1 - cc{t}) * pc{t} + hsig * sqrt(cc{t} * (2 - cc{t}) * mueff) * (vx(:, t) - oldDec) / sigma{t};
                     % Update covariance matrix
                     delta = (1 - hsig) * cc{t} * (2 - cc{t});
-                    vC{t} = (1 - ccov{t}) * C{t} + (ccov{t} / mueff) * (pc{t}.^2 + delta * C{t}) + ccov{t} * (1 - 1 / mueff) * vS(:, t).^2;
+                    vC{t} = (1 - ccov{t}) * C{t} + (ccov{t} / mueff) * (vpc{t}.^2 + delta * C{t}) + ccov{t} * (1 - 1 / mueff) * vS(:, t).^2;
                 end
 
                 % transfer task-averaged natural gradient
@@ -153,10 +161,10 @@ methods
                     tGS = tGS + rho(t) * TaGS;
                 end
 
-                oldDec = x(:, t);
                 % update distribution parameter
                 dx = etax(t) * S(:, t) .* tGx;
                 x(:, t) = x(:, t) + dx;
+                Algo.Mean{t} = x(:, t)';
 
                 dS = 0.5 * tGS;
                 S(:, t) = S(:, t) .* exp(dS);
@@ -173,19 +181,6 @@ methods
 
             end
         end
-    end
-
-    function [sample, rank] = EvaluationAndSort(Algo, sample, Prob, t)
-        % boundary constraint
-        boundCVs = zeros(length(sample), 1);
-        for i = 1:length(sample)
-            tempDec = max(0, min(1, sample(i).Dec));
-            boundCVs(i) = sum((sample(i).Dec - tempDec).^2);
-        end
-        sample = Algo.Evaluation(sample, Prob, t);
-        boundCVs(boundCVs > 0) = boundCVs(boundCVs > 0) + max(sample.CVs);
-        % get rank based on constraint and objective
-        [~, rank] = sortrows([sample.CVs + boundCVs, sample.Objs], [1, 2]);
     end
 end
 end
